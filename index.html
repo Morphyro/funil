@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulação Realista de Funil de Decantação</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            width: 100%;
+            height: 100vh;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+            background: linear-gradient(to bottom, #87CEEB, #E0F7FF);
+        }
+        #canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #333;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 20px;
+            border-radius: 8px;
+            font-size: 14px;
+            z-index: 10;
+            max-width: 300px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+        }
+        #info h2 {
+            margin-bottom: 10px;
+            color: #0066cc;
+        }
+        #info p {
+            margin: 5px 0;
+            line-height: 1.4;
+        }
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 10px;
+            z-index: 10;
+        }
+        button {
+            padding: 10px 15px;
+            background: #0066cc;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.3s;
+        }
+        button:hover {
+            background: #0055aa;
+        }
+        #status {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 14px;
+            z-index: 10;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <h2>Funil de Decantação</h2>
+        <p><strong>Controles:</strong></p>
+        <p>🖱️ Clique para travar o mouse</p>
+        <p>⌨️ WASD ou Setas para mover</p>
+        <p>⌨️ Espaço para subir</p>
+        <p>⌨️ Shift para descer</p>
+        <p>🖱️ Mouse para rotacionar vista</p>
+    </div>
+
+    <div id="status">
+        <p><strong>Estado:</strong> <span id="state">Em repouso</span></p>
+        <p><strong>Líquido restante:</strong> <span id="liquid-remaining">100%</span></p>
+    </div>
+
+    <div id="controls">
+        <button id="drain-heavy">Drenar líquido pesado</button>
+        <button id="drain-light">Drenar líquido leve</button>
+        <button id="reset">Resetar</button>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Cena, câmera e renderizador
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xf0f8ff);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 0, 5);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // Iluminação
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(5, 10, 7);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        directionalLight.shadow.camera.near = 0.1;
+        directionalLight.shadow.camera.far = 100;
+        directionalLight.shadow.camera.left = -10;
+        directionalLight.shadow.camera.right = 10;
+        directionalLight.shadow.camera.top = 10;
+        directionalLight.shadow.camera.bottom = -10;
+        scene.add(directionalLight);
+
+        // Mesa
+        const tableGeom = new THREE.BoxGeometry(15, 0.5, 15);
+        const tableMat = new THREE.MeshStandardMaterial({ color: 0xd4a574 });
+        const table = new THREE.Mesh(tableGeom, tableMat);
+        table.position.y = -3;
+        table.receiveShadow = true;
+        scene.add(table);
+
+        // Grupo do funil
+        const funnelGroup = new THREE.Group();
+        funnelGroup.position.y = 0.25; // Move todo o conjunto 2 unidades para cima
+        scene.add(funnelGroup);
+
+        // Suporte do funil (tripé)
+        const tripodGeom = new THREE.CylinderGeometry(0.1, 0.1, 4, 16);
+        const tripodMat = new THREE.MeshStandardMaterial({ color: 0x666666 });
+        
+        const tripod1 = new THREE.Mesh(tripodGeom, tripodMat);
+        tripod1.position.set(-2, -1, 0);
+        tripod1.castShadow = true;
+        funnelGroup.add(tripod1);
+        
+        const tripod2 = new THREE.Mesh(tripodGeom, tripodMat);
+        tripod2.position.set(-2, 3, 0);
+        tripod2.rotation.z = Math.PI / 1;
+        tripod2.castShadow = true;
+        funnelGroup.add(tripod2);
+        
+        const tripod3 = new THREE.Mesh(tripodGeom, tripodMat);
+        tripod3.position.set(-1.6, 1.40, 0);
+        tripod3.rotation.z = -Math.PI / 2;
+        tripod3.scale.y = 0.35; // Diminui o comprimento pela metade
+        tripod3.castShadow = true;
+        funnelGroup.add(tripod3);
+
+        // Anel de suporte
+        const ringGeom = new THREE.TorusGeometry(0.9, 0.08, 12, 32);
+        const ringMat = new THREE.MeshStandardMaterial({ color: 0x888888 });
+        const ring = new THREE.Mesh(ringGeom, ringMat);
+        ring.position.y = 1.4
+        ring.rotation.x = Math.PI / 2;
+        ring.castShadow = true;
+        funnelGroup.add(ring);
+
+        // Funil de decantação - corpo principal (forma cônica)
+        const funnelBodyGeom = new THREE.CylinderGeometry(1.0, 0.07, 2.5, 32);
+        const funnelBodyMat = new THREE.MeshStandardMaterial({
+            color: 0xb3d9ff,
+            metalness: 0.05,
+            roughness: 0.4,
+            transparent: true,
+            opacity: 0.6,
+        });
+        const funnelBody = new THREE.Mesh(funnelBodyGeom, funnelBodyMat);
+        funnelBody.position.y = 0.5;
+        funnelBody.castShadow = true;
+        funnelBody.receiveShadow = true;
+        funnelGroup.add(funnelBody);
+
+        // Gargalo do funil
+        // const neckGeom = new THREE.CylinderGeometry(0.15, 0.01, 0.8, 32);
+        // const neckMat = new THREE.MeshStandardMaterial({
+        //     color: 0xb3d9ff,
+        //     metalness: 0.05,
+        //     roughness: 0.4,
+        //     transparent: true,
+        //     opacity: 0.6,
+        // });
+        // const neck = new THREE.Mesh(neckGeom, neckMat);
+        // neck.position.y = -0.85;
+        // neck.castShadow = true;
+        // neck.receiveShadow = true;
+        // funnelGroup.add(neck);
+
+        // Anel superior do funil
+        // const rimGeom = new THREE.TorusGeometry(1.0, 0.05, 16, 32);
+        // const rimMat = new THREE.MeshStandardMaterial({ color: 0x999999 });
+        // const rim = new THREE.Mesh(rimGeom, rimMat);
+        // rim.position.set(0, 3.75, 0);
+        // rim.rotation.x = Math.PI / 2;
+        // rim.castShadow = true;
+        // funnelGroup.add(rim);
+
+        // Parte superior do funil (semiesfera)
+        const topFunnelGeom = new THREE.SphereGeometry(1.0, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+        const topFunnelMat = new THREE.MeshStandardMaterial({
+            color: 0xb3d9ff,
+            metalness: 0.05,
+            roughness: 0.4,
+            transparent: true,
+            opacity: 0.6,
+        });
+        const topFunnel = new THREE.Mesh(topFunnelGeom, topFunnelMat);
+        topFunnel.position.set(0, 1.75, 0);
+        topFunnel.castShadow = true;
+        topFunnel.receiveShadow = true;
+        funnelGroup.add(topFunnel);
+
+        // Bico de vidro na parte superior
+        const spoutGeom = new THREE.CylinderGeometry(0.30, 0.28, 0.2, 16);
+        const spoutMat = new THREE.MeshStandardMaterial({
+            color: 0xb3d9ff,
+            metalness: 0.05,
+            roughness: 0.4,
+            transparent: true,
+            opacity: 0.6,
+        });
+        const spout = new THREE.Mesh(spoutGeom, spoutMat);
+        spout.position.set(0, 2.8, 0); // Posicionado no topo da semiesfera
+        spout.castShadow = false;
+        spout.receiveShadow = true;
+        funnelGroup.add(spout);
+
+        // Torneira (válvula) - cilindro
+        const tapGeom = new THREE.CylinderGeometry(0.072, 0.072, 0.6, 16);
+        const tapMat = new THREE.MeshStandardMaterial({ color: 0xd9d9d9 });
+        const tap = new THREE.Mesh(tapGeom, tapMat);
+        tap.position.set(0.036, -1, 0);
+        tap.rotation.z = Math.PI / 2;
+        tap.castShadow = true;
+        funnelGroup.add(tap);
+
+        // Alça da torneira
+        const handleGeom = new THREE.CylinderGeometry(0.036, 0.036, 0.3, 16);
+        const handleMat = new THREE.MeshStandardMaterial({ color: 0x1a5c7a });
+        const handle = new THREE.Mesh(handleGeom, handleMat);
+        handle.position.set(.204, -1, 0);
+        handle.rotation.y = Math.PI / 2;
+        handle.rotation.z = Math.PI / 2; // Posição inicial fechada (inversa)
+        handle.castShadow = true;
+        funnelGroup.add(handle);
+
+        // Tubinho da torneira
+        const handleBeakerGeom = new THREE.TorusGeometry(0.0372, 0.0372, 16, 16);
+        const handleBeakerMat = new THREE.MeshStandardMaterial({ color: 0x1a5c7a });
+        const handleBeaker = new THREE.Mesh(handleBeakerGeom, handleBeakerMat);
+        handleBeaker.position.set(-0.264, -0.75, 0);
+        handleBeaker.rotation.y = Math.PI / 2;
+        handleBeaker.castShadow = true;
+        scene.add(handleBeaker);
+
+        // Tubo de saída
+        const tubeGeom = new THREE.CylinderGeometry(0.08976, 0.08976, 0.72, 16);
+        const tubeMat = new THREE.MeshStandardMaterial({ 
+            color: 0xb3d9ff, 
+            metalness: 0.05,
+            roughness: 0.4,
+            transparent: true, 
+            opacity: 0.6 
+        });
+        const tube = new THREE.Mesh(tubeGeom, tubeMat);
+        tube.position.set(0, -1.055, 0);
+        tube.castShadow = true;
+        tube.receiveShadow = true;
+        funnelGroup.add(tube);
+
+        // Béquer de coleta
+        const beakerGeom = new THREE.CylinderGeometry(0.7, 0.6, 1.2, 32);
+        const beakerMat = new THREE.MeshStandardMaterial({
+            color: 0xb3d9ff,
+            metalness: 0.05,
+            roughness: 0.4,
+            transparent: true,
+            opacity: 0.6,
+        });
+        const beaker = new THREE.Mesh(beakerGeom, beakerMat);
+        beaker.position.set(0, -2.2, 0);
+        beaker.castShadow = true;
+        beaker.receiveShadow = true;
+        scene.add(beaker);
+
+
+        // Líquidos no funil
+        // Líquido pesado (azul) - na parte inferior
+        const heavyLiquidGeom = new THREE.CylinderGeometry(0.37, 0.0, 1.0, 32);
+        const heavyLiquidMat = new THREE.MeshStandardMaterial({
+            color: 0x0066cc,
+            metalness: 0,
+            roughness: 0.3,
+            transparent: true,
+            opacity: 0.8,
+            side: THREE.DoubleSide
+        });
+        const heavyLiquid = new THREE.Mesh(heavyLiquidGeom, heavyLiquidMat);
+        heavyLiquid.position.set(0, -0.35, 0);
+        heavyLiquid.castShadow = true;
+        heavyLiquid.receiveShadow = true;
+        heavyLiquid.renderOrder = -1;
+        funnelGroup.add(heavyLiquid);
+
+        // Líquido leve (amarelo) - na parte superior
+        const lightLiquidGeom = new THREE.CylinderGeometry(0.65, 0.35, 0.8, 32);
+        const lightLiquidMat = new THREE.MeshStandardMaterial({
+            color: 0xffee00,
+            metalness: 0,
+            roughness: 0.3,
+            transparent: true,
+            opacity: 0.8,
+            side: THREE.DoubleSide
+        });
+        const lightLiquid = new THREE.Mesh(lightLiquidGeom, lightLiquidMat);
+        lightLiquid.position.set(0, 0.5, 0);
+        lightLiquid.castShadow = true;
+        lightLiquid.receiveShadow = true;
+        lightLiquid.renderOrder = -1;
+        funnelGroup.add(lightLiquid);
+
+        // Líquido no béquer (inicialmente vazio)
+        const beakerLiquidGeom = new THREE.CylinderGeometry(0.64, 0.55, 0.01, 32);
+        const beakerLiquidMat = new THREE.MeshStandardMaterial({
+            color: 0x0066cc,
+            metalness: 0,
+            roughness: 0.3,
+            transparent: true,
+            opacity: 0.9,
+            side: THREE.DoubleSide
+        });
+        const beakerLiquid = new THREE.Mesh(beakerLiquidGeom, beakerLiquidMat);
+        beakerLiquid.position.set(0, -2.8, 0);
+        beakerLiquid.visible = false;
+        beakerLiquid.renderOrder = -1; // Mudado para renderizar por cima
+        scene.add(beakerLiquid);
+
+        // Estado da simulação
+        const simulationState = {
+            isDraining: false,
+            drainingHeavy: false,
+            drainingLight: false,
+            heavyLiquidHeight: 1.0,
+            lightLiquidHeight: 0.8,
+            beakerLiquidHeight: 0.01,
+            beakerLiquidColor: 0x0066cc,
+            tapRotation: 0,
+            isClosingTap: false,
+            // Estados para mistura e separação
+            isMixing: false,
+            mixingStartTime: 0,
+            mixingDuration: 500, // 10 segundos em milissegundos
+            originalBeakerHeight: 0,
+            mixedLiquidHeight: 0,
+            lightBeakerLiquid: null,
+            lightLiquidFinalPosition: 0.6, // Posição final do líquido amarelo após descida
+            // Efeito de fluxo no tubo
+            tubeFlow: null,
+            flowParticles: [],
+            // Sistema de bolhas para mistura
+            bubbles: [],
+            bubbleSystem: null,
+            isCreatingBubbles: false,
+            // Controle de transição de cor
+            colorTransitionProgress: 0,
+            colorTransitionStartTime: 0
+        };
+
+        // Controles de movimento
+        const controls = {
+            forward: false,
+            backward: false,
+            left: false,
+            right: false,
+            up: false,
+            down: false
+        };
+
+        let mouseX = 0, mouseY = 0;
+        let isLocked = false;
+        const speed = 0.05;
+
+        // Event listeners para controles
+        document.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            if (key === 'w' || e.key === 'ArrowUp') controls.forward = true;
+            if (key === 's' || e.key === 'ArrowDown') controls.backward = true;
+            if (key === 'a' || e.key === 'ArrowLeft') controls.left = true;
+            if (key === 'd' || e.key === 'ArrowRight') controls.right = true;
+            if (key === ' ') { controls.up = true; e.preventDefault(); }
+            if (key === 'shift') controls.down = true;
+        });
+
+        document.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (key === 'w' || e.key === 'ArrowUp') controls.forward = false;
+            if (key === 's' || e.key === 'ArrowDown') controls.backward = false;
+            if (key === 'a' || e.key === 'ArrowLeft') controls.left = false;
+            if (key === 'd' || e.key === 'ArrowRight') controls.right = false;
+            if (key === ' ') controls.up = false;
+            if (key === 'shift') controls.down = false;
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isLocked) return;
+            mouseX -= e.movementX * 0.005;
+            mouseY -= e.movementY * 0.005;
+            mouseY = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, mouseY));
+        });
+
+        renderer.domElement.addEventListener('click', () => {
+            renderer.domElement.requestPointerLock();
+        });
+
+        document.addEventListener('pointerlockchange', () => {
+            isLocked = document.pointerLockElement === renderer.domElement;
+        });
+
+        // Controles de drenagem
+        document.getElementById('drain-heavy').addEventListener('click', () => {
+            if (!simulationState.isDraining) {
+                simulationState.isDraining = true;
+                simulationState.drainingHeavy = true;
+                simulationState.drainingLight = false;
+                document.getElementById('state').textContent = 'Drenando líquido pesado';
+            }
+        });
+
+        document.getElementById('drain-light').addEventListener('click', () => {
+            if (!simulationState.isDraining && simulationState.heavyLiquidHeight <= 0) {
+                simulationState.isDraining = true;
+                simulationState.drainingHeavy = false;
+                simulationState.drainingLight = true;
+                simulationState.isCreatingBubbles = true; // Iniciar bolhas quando começar a drenar líquido leve
+                document.getElementById('state').textContent = 'Drenando líquido leve';
+            }
+        });
+
+        document.getElementById('reset').addEventListener('click', () => {
+            simulationState.isDraining = false;
+            simulationState.drainingHeavy = false;
+            simulationState.drainingLight = false;
+            simulationState.heavyLiquidHeight = 1.0;
+            simulationState.lightLiquidHeight = 0.8;
+            simulationState.beakerLiquidHeight = 0.01;
+            simulationState.beakerLiquidColor = 0x0066cc;
+            simulationState.tapRotation = 0;
+            simulationState.isClosingTap = false;
+            // Reset estados de mistura
+            simulationState.isMixing = false;
+            simulationState.mixingStartTime = 0;
+            simulationState.originalBeakerHeight = 0;
+            simulationState.mixedLiquidHeight = 0;
+            simulationState.lightLiquidFinalPosition = 0.6;
+            // Reset transição de cor
+            simulationState.colorTransitionProgress = 0;
+            simulationState.colorTransitionStartTime = 0;
+            
+            // Remover líquido amarelo do béquer se existir
+            if (simulationState.lightBeakerLiquid) {
+                scene.remove(simulationState.lightBeakerLiquid);
+                simulationState.lightBeakerLiquid.geometry.dispose();
+                simulationState.lightBeakerLiquid.material.dispose();
+                simulationState.lightBeakerLiquid = null;
+            }
+            
+            // Remover efeito de fluxo do tubo se existir
+            if (simulationState.tubeFlow) {
+                funnelGroup.remove(simulationState.tubeFlow);
+                simulationState.tubeFlow.geometry.dispose();
+                simulationState.tubeFlow.material.dispose();
+                simulationState.tubeFlow = null;
+            }
+            
+            // Limpar bolhas
+            clearBubbles();
+            
+            // Resetar geometrias dos líquidos
+            heavyLiquid.geometry.dispose();
+            heavyLiquid.geometry = new THREE.CylinderGeometry(0.37, 0.0, 1.0, 32);
+            heavyLiquid.scale.y = 1;
+            heavyLiquid.position.y = -0.25;
+            
+            lightLiquid.geometry.dispose();
+            lightLiquid.geometry = new THREE.CylinderGeometry(0.65, 0.35, 0.8, 32);
+            lightLiquid.scale.y = 1;
+            lightLiquid.position.y = 0.6;
+            
+            beakerLiquid.visible = false;
+            beakerLiquid.geometry.dispose();
+            beakerLiquid.geometry = new THREE.CylinderGeometry(0.64, 0.55, 0.01, 32);
+            beakerLiquid.position.set(0, -2.8, 0);
+            
+            handle.rotation.z = Math.PI / 2; // Voltar para posição inicial fechada
+            
+            document.getElementById('state').textContent = 'Em repouso';
+            document.getElementById('liquid-remaining').textContent = '100%';
+        });
+
+        // Função para criar bolhas de óleo na água
+        function createBubble(x, y, z, size = 0.02) {
+            const bubbleGeom = new THREE.SphereGeometry(size, 8, 6);
+            const bubbleMat = new THREE.MeshStandardMaterial({
+                color: 0xffee00, // Cor amarela do óleo
+                transparent: true,
+                opacity: 0.6,
+                metalness: 0.1,
+                roughness: 0.3
+            });
+            const bubble = new THREE.Mesh(bubbleGeom, bubbleMat);
+            bubble.position.set(x, y, z);
+            bubble.castShadow = true;
+            bubble.receiveShadow = true;
+            
+            // Propriedades da bolha
+            bubble.userData = {
+                velocity: {
+                    x: (Math.random() - 0.5) * 0.01,
+                    y: Math.random() * 0.02 + 0.005,
+                    z: (Math.random() - 0.5) * 0.01
+                },
+                life: 1.0,
+                maxLife: 1.0,
+                size: size
+            };
+            
+            return bubble;
+        }
+        
+        // Função para atualizar bolhas
+        function updateBubbles() {
+            if (!simulationState.isCreatingBubbles) return;
+            
+            // Criar novas bolhas aleatoriamente
+            if (Math.random() < 0.3) {
+                const x = (Math.random() - 0.5) * 1.0; // Dentro do béquer
+                const y = -2.8 - 0.1; // Iniciar na base do beaker (0.1 unidades acima da base)
+                const z = (Math.random() - 0.5) * 0.8;
+                const size = Math.random() * 0.03 + 0.01;
+                
+                const bubble = createBubble(x, y, z, size);
+                simulationState.bubbles.push(bubble);
+                scene.add(bubble);
+            }
+            
+            // Atualizar bolhas existentes
+            for (let i = simulationState.bubbles.length - 1; i >= 0; i--) {
+                const bubble = simulationState.bubbles[i];
+                const userData = bubble.userData;
+                
+                // Mover bolha
+                bubble.position.x += userData.velocity.x;
+                bubble.position.y += userData.velocity.y;
+                bubble.position.z += userData.velocity.z;
+                
+                // Limitar altura das bolhas ao nível do líquido dinamicamente
+                let liquidTop;
+                
+                if (simulationState.isMixing) {
+                    const currentTime = Date.now();
+                    const elapsedTime = currentTime - simulationState.mixingStartTime;
+                    
+                    if (elapsedTime >= simulationState.mixingDuration) {
+                        // Durante transição e separação, calcular altura baseada no progresso
+                        const transitionTime = 3000;
+                        const separationTime = 3000; // 12 segundos de separação (metade mais lenta)
+                        const timeSinceStart = elapsedTime - simulationState.mixingDuration;
+                        const transitionProgress = Math.min(1, timeSinceStart / transitionTime);
+                        const separationProgress = Math.min(1, Math.max(0, (timeSinceStart - transitionTime) / separationTime));
+                        
+                        if (transitionProgress < 1) {
+                            // Fase de transição: altura do líquido misturado
+                            liquidTop = -2.8 + simulationState.mixedLiquidHeight - 0.04;
+                        } else {
+                            // Fase de separação: altura baseada na separação
+                            const maxBeakerHeight = 1.15;
+                            const totalVolume = Math.min(simulationState.mixedLiquidHeight, maxBeakerHeight);
+                            const heavyVolume = simulationState.originalBeakerHeight;
+                            const lightVolume = totalVolume - heavyVolume;
+                            
+                            // Calcular altura atual baseada no progresso da separação
+                            const separationEase = 1 - Math.pow(1 - separationProgress, 5);
+                            const mixedPosition = -2.8 + totalVolume * 0.5;
+                            const heavyEndPosition = -2.8 + heavyVolume * 0.5;
+                            const lightEndPosition = -2.8 + heavyVolume + lightVolume * 0.5;
+                            
+                            // Altura máxima é a posição do líquido amarelo (que fica no topo)
+                            const currentLightPosition = mixedPosition + (lightEndPosition - mixedPosition) * separationEase;
+                            liquidTop = currentLightPosition + lightVolume * 0.5 - 0.04;
+                        }
+                    } else {
+                        // Durante mistura inicial
+                        liquidTop = -2.8 + simulationState.mixedLiquidHeight - 0.04;
+                    }
+                } else {
+                    // Se não está misturando, usar altura padrão
+                    liquidTop = -2.8 + simulationState.mixedLiquidHeight - 0.04;
+                }
+                
+                if (bubble.position.y > liquidTop) {
+                    bubble.position.y = liquidTop;
+                    // Parar movimento vertical quando atingir o topo
+                    userData.velocity.y = 0;
+                }
+                
+                // Limitar movimento horizontal dentro das paredes do beaker
+                const beakerRadius = 0.45; // Raio do beaker (média entre 0.7 e 0.6)
+                const distanceFromCenter = Math.sqrt(bubble.position.x * bubble.position.x + bubble.position.z * bubble.position.z);
+                
+                if (distanceFromCenter > beakerRadius) {
+                    // Normalizar posição para manter dentro do beaker
+                    const angle = Math.atan2(bubble.position.z, bubble.position.x);
+                    bubble.position.x = Math.cos(angle) * beakerRadius;
+                    bubble.position.z = Math.sin(angle) * beakerRadius;
+                    
+                    // Inverter velocidade para simular colisão com a parede
+                    userData.velocity.x *= -0.5;
+                    userData.velocity.z *= -0.5;
+                }
+                
+                // Reduzir vida
+                userData.life -= 0.005;
+                
+                // Atualizar opacidade
+                bubble.material.opacity = 0.6 * (userData.life / userData.maxLife);
+                
+                // Remover bolhas mortas
+                if (userData.life <= 0) {
+                    scene.remove(bubble);
+                    bubble.geometry.dispose();
+                    bubble.material.dispose();
+                    simulationState.bubbles.splice(i, 1);
+                }
+            }
+        }
+        
+        // Função para limpar todas as bolhas
+        function clearBubbles() {
+            simulationState.bubbles.forEach(bubble => {
+                scene.remove(bubble);
+                bubble.geometry.dispose();
+                bubble.material.dispose();
+            });
+            simulationState.bubbles = [];
+            simulationState.isCreatingBubbles = false;
+        }
+        
+        // Função para aplicar transição suave de cor
+        function applyColorTransition() {
+            if (simulationState.isMixing && simulationState.colorTransitionStartTime > 0) {
+                // Calcular progresso baseado no volume de mistura
+                const maxTotalHeight = 1.15; // Altura máxima total
+                const initialHeight = simulationState.originalBeakerHeight;
+                const currentHeight = simulationState.mixedLiquidHeight;
+                const addedHeight = currentHeight - initialHeight;
+                const maxAddedHeight = maxTotalHeight - initialHeight;
+                
+                // Progresso da mistura (0 a 1)
+                const colorProgress = Math.min(1, addedHeight / maxAddedHeight);
+                
+                // Cores: azul original (0x0066cc) -> mistura (0x4a9eff)
+                const blueColor = 0x0066cc;
+                const mixedColor = 0x4a9eff;
+                
+                // Interpolação suave entre as cores
+                const r = Math.round((blueColor >> 16) + ((mixedColor >> 16) - (blueColor >> 16)) * colorProgress);
+                const g = Math.round(((blueColor >> 8) & 0xFF) + (((mixedColor >> 8) & 0xFF) - ((blueColor >> 8) & 0xFF)) * colorProgress);
+                const b = Math.round((blueColor & 0xFF) + ((mixedColor & 0xFF) - (blueColor & 0xFF)) * colorProgress);
+                
+                const currentColor = (r << 16) | (g << 8) | b;
+                beakerLiquid.material.color.setHex(currentColor);
+                
+                // Transição de opacidade também
+                const opacityProgress = Math.min(1, colorProgress);
+                beakerLiquid.material.opacity = 0.8 + (0.7 - 0.8) * opacityProgress; // De 0.8 para 0.7
+            }
+        }
+
+        // Função para atualizar a simulação
+        function updateSimulation() {
+            // Processar separação dos líquidos misturados
+            if (simulationState.isMixing) {
+                const currentTime = Date.now();
+                const elapsedTime = currentTime - simulationState.mixingStartTime;
+                
+                if (elapsedTime >= simulationState.mixingDuration) {
+                    // Iniciar transição suave após o tempo de mistura
+                    const transitionTime = 3000; // 2 segundos de transição suave
+                    const separationTime = 6000; // 16 segundos de separação (metade mais lenta)
+                    const totalSeparationTime = transitionTime + separationTime;
+                    
+                    const timeSinceStart = elapsedTime - simulationState.mixingDuration;
+                    const transitionProgress = Math.min(1, timeSinceStart / transitionTime);
+                    const separationProgress = Math.min(1, Math.max(0, (timeSinceStart - transitionTime) / separationTime));
+                    
+                    // Parar criação de bolhas apenas quando a separação terminar completamente
+                    if (separationProgress >= 1 && simulationState.isCreatingBubbles) {
+                        simulationState.isCreatingBubbles = false;
+                        // Limpar bolhas imediatamente quando a separação terminar
+                        clearBubbles();
+                    }
+                    
+                    // Calcular volumes e posições dos líquidos
+                    const maxBeakerHeight = 1.15; // Altura máxima do béquer (1.2 - 0.05)
+                    const totalVolume = Math.min(simulationState.mixedLiquidHeight, maxBeakerHeight);
+                    const heavyVolume = simulationState.originalBeakerHeight;
+                    const lightVolume = totalVolume - heavyVolume;
+                    
+                    // Posições base dos líquidos
+                    const beakerBottom = -2.8;
+                    const heavyPosition = beakerBottom + heavyVolume * 0.5;
+                    const lightPosition = beakerBottom + heavyVolume + lightVolume * 0.5;
+                    
+                    // Animar transição e separação gradual
+                    if (timeSinceStart < totalSeparationTime) {
+                        // Calcular posições iniciais e finais
+                        const mixedPosition = beakerBottom + totalVolume * 0.5; // Posição inicial (misturado)
+                        const heavyEndPosition = heavyPosition; // Posição final do azul (base)
+                        const lightEndPosition = lightPosition; // Posição final do amarelo (topo)
+                        
+                        // Fase de transição suave (0-4 segundos)
+                        if (timeSinceStart < transitionTime) {
+                            // Transição muito suave: mudança gradual de cor e preparação para separação
+                            const transitionEase = 1 - Math.pow(1 - transitionProgress, 4); // Easing muito suave para transição
+                            
+                            // Manter líquido misturado mas com transição de cor
+                            beakerLiquid.geometry.dispose();
+                            beakerLiquid.geometry = new THREE.CylinderGeometry(0.64, 0.55, totalVolume, 32);
+                            beakerLiquid.position.set(0, mixedPosition, 0);
+                            
+                            // Manter cor misturada constante durante a transição
+                            beakerLiquid.material.color.setHex(0x4a9eff);
+                            beakerLiquid.material.opacity = 0.7;
+                            
+                            beakerLiquid.visible = true;
+                            
+                        } else {
+                            // Fase de separação (4-12 segundos)
+                            const separationEase = 1 - Math.pow(1 - separationProgress, 5); // Easing muito suave para separação
+                            
+                            // Líquido pesado (azul) - desce gradualmente para a base posição do liquido no béquer
+                            const currentHeavyPosition = mixedPosition + (heavyEndPosition - mixedPosition) * separationEase;
+                            beakerLiquid.geometry.dispose();
+                            beakerLiquid.geometry = new THREE.CylinderGeometry(0.62, 0.55, heavyVolume, 32);
+                            beakerLiquid.position.set(0, currentHeavyPosition, 0);
+                            beakerLiquid.material.color.setHex(0x0066cc);
+                            beakerLiquid.visible = true;
+                            
+                            // Líquido leve (amarelo) - sobe gradualmente para o topo
+                            if (!simulationState.lightBeakerLiquid) {
+                                const lightBeakerLiquidGeom = new THREE.CylinderGeometry(0.66, 0.6, lightVolume, 32);
+                                const lightBeakerLiquidMat = new THREE.MeshStandardMaterial({
+                                    color: 0xffee00,
+                                    metalness: 0,
+                                    roughness: 0.3,
+                                    transparent: true,
+                                    opacity: 0.7,
+                                    side: THREE.DoubleSide
+                                });
+                                simulationState.lightBeakerLiquid = new THREE.Mesh(lightBeakerLiquidGeom, lightBeakerLiquidMat);
+                                simulationState.lightBeakerLiquid.renderOrder = -1;
+                                scene.add(simulationState.lightBeakerLiquid);
+                            }
+                            
+                            // Calcular posição interpolada do líquido amarelo
+                            const currentLightPosition = mixedPosition + (lightEndPosition - mixedPosition) * separationEase;
+                            simulationState.lightBeakerLiquid.position.set(0, currentLightPosition, 0);
+                            
+                            // Efeito de transparência durante a separação
+                            const alpha = 0.7 + 0.3 * separationEase;
+                            simulationState.lightBeakerLiquid.material.opacity = alpha;
+                        }
+                        
+                    } else {
+                        // Separação completa - posições finais
+                        beakerLiquid.geometry.dispose();
+                        beakerLiquid.geometry = new THREE.CylinderGeometry(0.64, 0.55, heavyVolume, 32);
+                        beakerLiquid.position.set(0, heavyPosition, 0);
+                        beakerLiquid.material.color.setHex(0x0066cc);
+                        beakerLiquid.visible = true;
+                        
+                        simulationState.lightBeakerLiquid.position.set(0, lightPosition, 0);
+                        simulationState.lightBeakerLiquid.material.opacity = 0.9;
+                        
+                        simulationState.isMixing = false;
+                        // As bolhas serão limpas automaticamente quando a separação terminar
+                    }
+                }
+            }
+            
+            if (simulationState.isDraining) {
+                // Rotacionar a torneira (abrir)
+                if (simulationState.tapRotation < Math.PI / 2 && !simulationState.isClosingTap) {
+                    simulationState.tapRotation += 0.05;
+                    handle.rotation.z = Math.PI / 2 + simulationState.tapRotation; // Rotacionar a partir da posição inicial fechada
+                }
+                
+                // Fechar a torneira gradualmente
+                if (simulationState.isClosingTap && simulationState.tapRotation > 0) {
+                    simulationState.tapRotation -= 0.08; // Fechar mais rápido que abrir
+                    handle.rotation.z = Math.PI / 2 + simulationState.tapRotation;
+                    
+                    // Parar drenagem quando a torneira estiver completamente fechada
+                    if (simulationState.tapRotation <= 0) {
+                        simulationState.tapRotation = 0;
+                        handle.rotation.z = Math.PI / 2;
+                        simulationState.isDraining = false;
+                        simulationState.drainingHeavy = false;
+                        simulationState.isClosingTap = false;
+                        document.getElementById('state').textContent = 'Líquido pesado drenado';
+                        
+                        // Remover efeito de fluxo
+                        if (simulationState.tubeFlow) {
+                            funnelGroup.remove(simulationState.tubeFlow);
+                            simulationState.tubeFlow.geometry.dispose();
+                            simulationState.tubeFlow.material.dispose();
+                            simulationState.tubeFlow = null;
+                        }
+                    }
+                }
+                
+                // Drenar líquido pesado
+                if (simulationState.drainingHeavy && simulationState.heavyLiquidHeight > 0) {
+                    simulationState.heavyLiquidHeight -= 0.01;
+                    heavyLiquid.scale.y = simulationState.heavyLiquidHeight;
+                    heavyLiquid.position.y = -0.25 - (1 - simulationState.heavyLiquidHeight) * 0.5;
+                    
+                    // Iniciar fechamento da torneira quando o líquido estiver quase esgotado
+                    if (simulationState.heavyLiquidHeight <= 0.05 && !simulationState.isClosingTap) {
+                        simulationState.isClosingTap = true;
+                    }
+                    
+                    // Ajustar largura do líquido baseada na posição no funil
+                    const liquidLevel = heavyLiquid.position.y;
+                    const funnelTop = 1.5; // Posição Y do topo do funil (0.5 + 2.5/2)
+                    const funnelBottom = -0.75; // Posição Y do fundo do funil (0.5 - 2.5/2)
+                    const progress = Math.max(0, Math.min(1, (liquidLevel - funnelBottom) / (funnelTop - funnelBottom)));
+                    const funnelTopRadius = 1.0; // Raio real do topo do funil
+                    const funnelBottomRadius = 0.07; // Raio real do fundo do funil
+                    const currentRadius = funnelTopRadius - (funnelTopRadius - funnelBottomRadius) * (1 - progress);
+                    
+                    heavyLiquid.geometry.dispose();
+                    heavyLiquid.geometry = new THREE.CylinderGeometry(currentRadius, funnelBottomRadius, simulationState.heavyLiquidHeight, 32);
+                    
+                    // Fazer o líquido amarelo descer gradualmente até a posição original do líquido azul
+                    const originalHeavyLiquidPosition = -0.25; // Posição original do líquido azul
+                    const currentLightPosition = lightLiquid.position.y;
+                    const descentSpeed = 0.01; // Velocidade de descida igual à drenagem do azul
+                    
+                    if (currentLightPosition > originalHeavyLiquidPosition) {
+                        lightLiquid.position.y = Math.max(originalHeavyLiquidPosition, currentLightPosition - descentSpeed);
+                        // Atualizar posição final do líquido amarelo
+                        simulationState.lightLiquidFinalPosition = lightLiquid.position.y;
+                    }
+                    
+                    // Ajustar largura do líquido amarelo baseada na nova posição
+                    const lightLiquidLevel = lightLiquid.position.y;
+                    const lightProgress = Math.max(0, Math.min(1, (lightLiquidLevel - funnelBottom) / (funnelTop - funnelBottom)));
+                    const adjustedTopRadius = funnelTopRadius + 0.1; // Aumentar diâmetro inicial em 0.1
+                    const currentLightTopRadius = adjustedTopRadius - (adjustedTopRadius - funnelBottomRadius) * (1 - lightProgress);
+                    const currentLightBottomRadius = funnelBottomRadius + 0.01; // Aumentar diâmetro do final em 0.5
+                    
+                    lightLiquid.geometry.dispose();
+                    lightLiquid.geometry = new THREE.CylinderGeometry(currentLightTopRadius, currentLightBottomRadius, simulationState.lightLiquidHeight, 32);
+                    
+                    // Adicionar líquido ao béquer (limitado à metade do volume total)
+                    const maxHeavyLiquidHeight = 0.575; // Metade do volume total (1.15 / 2)
+                    if (simulationState.beakerLiquidHeight < maxHeavyLiquidHeight) {
+                        simulationState.beakerLiquidHeight += 0.01;
+                        
+                        // Recriar geometria do líquido no béquer
+                        beakerLiquid.geometry.dispose();
+                        beakerLiquid.geometry = new THREE.CylinderGeometry(0.6, 0.55, simulationState.beakerLiquidHeight, 32);
+                        
+                        beakerLiquid.position.set(0, -2.8 + simulationState.beakerLiquidHeight * 0.5, 0);
+                        beakerLiquid.material.color.setHex(simulationState.beakerLiquidColor);
+                        beakerLiquid.visible = true;
+                    }
+                    
+                    // Efeito visual de fluxo no tubo
+                    if (!simulationState.tubeFlow) {
+                        const flowGeom = new THREE.CylinderGeometry(0.04, 0.04, 0.2, 8);
+                        const flowMat = new THREE.MeshStandardMaterial({
+                            color: simulationState.beakerLiquidColor,
+                            transparent: true,
+                            opacity: 0.8
+                        });
+                        simulationState.tubeFlow = new THREE.Mesh(flowGeom, flowMat);
+                        simulationState.tubeFlow.position.set(0, -0.68, 0); // Centro do tubo
+                        funnelGroup.add(simulationState.tubeFlow);
+                    } else {
+                        // Animar o fluxo passando pelo meio do cano
+                        simulationState.tubeFlow.position.y -= 0.03;
+                        if (simulationState.tubeFlow.position.y < -1.28) { // Final do tubo
+                            simulationState.tubeFlow.position.y = -0.68; // Início do tubo
+                        }
+                    }
+                }
+                // Drenar líquido leve
+                else if (simulationState.drainingLight && simulationState.lightLiquidHeight > 0) {
+                    simulationState.lightLiquidHeight -= 0.01;
+                    lightLiquid.scale.y = simulationState.lightLiquidHeight;
+                    // Começar drenagem da posição final onde parou quando o azul foi drenado
+                    lightLiquid.position.y = simulationState.lightLiquidFinalPosition - (0.8 - simulationState.lightLiquidHeight) * 0.4;
+                    
+                    // Ajustar largura do líquido baseada na posição no funil
+                    const liquidLevel = lightLiquid.position.y;
+                    const funnelTop = 1.75; // Posição Y do topo do funil (0.5 + 2.5/2)
+                    const funnelBottom = -0.75; // Posição Y do fundo do funil (0.5 - 2.5/2)
+                    const progress = Math.max(0, Math.min(1, (liquidLevel - funnelBottom) / (funnelTop - funnelBottom)));
+                    const funnelTopRadius = 1.0; // Raio real do topo do funil
+                    const funnelBottomRadius = 0.07; // Raio real do fundo do funil
+                    const currentTopRadius = funnelTopRadius - (funnelTopRadius - funnelBottomRadius) * (1 - progress);
+                    const currentBottomRadius = funnelBottomRadius;
+                    
+                    lightLiquid.geometry.dispose();
+                    lightLiquid.geometry = new THREE.CylinderGeometry(currentTopRadius, currentBottomRadius, simulationState.lightLiquidHeight, 32);
+                    
+                    // Efeito visual de fluxo no tubo para líquido amarelo
+                    if (!simulationState.tubeFlow) {
+                        const flowGeom = new THREE.CylinderGeometry(0.04, 0.04, 0.2, 8);
+                        const flowMat = new THREE.MeshStandardMaterial({
+                            color: 0xffee00, // Cor amarela
+                            transparent: true,
+                            opacity: 0.8
+                        });
+                        simulationState.tubeFlow = new THREE.Mesh(flowGeom, flowMat);
+                        simulationState.tubeFlow.position.set(0, -0.68, 0); // Centro do tubo
+                        funnelGroup.add(simulationState.tubeFlow);
+                    } else {
+                        // Animar o fluxo passando pelo meio do cano
+                        simulationState.tubeFlow.position.y -= 0.03;
+                        if (simulationState.tubeFlow.position.y < -1.28) { // Final do tubo
+                            simulationState.tubeFlow.position.y = -0.68; // Início do tubo
+                        }
+                    }
+                    
+                    // Iniciar processo de mistura quando o líquido amarelo começar a cair
+                    if (!simulationState.isMixing) {
+                        simulationState.isMixing = true;
+                        simulationState.mixingStartTime = Date.now();
+                        simulationState.originalBeakerHeight = simulationState.beakerLiquidHeight;
+                        simulationState.mixedLiquidHeight = simulationState.beakerLiquidHeight;
+                        // Iniciar transição de cor
+                        simulationState.colorTransitionStartTime = Date.now();
+                        simulationState.colorTransitionProgress = 0;
+                    }
+                    
+                    // Adicionar líquido ao béquer (misturando com o azul)
+                    const maxTotalHeight = 1.15; // Altura máxima total (1.2 - 0.05)
+                    if (simulationState.mixedLiquidHeight < maxTotalHeight) {
+                        simulationState.mixedLiquidHeight += 0.005;
+                        
+                        // Recriar geometria do líquido no béquer (misturado)
+                        beakerLiquid.geometry.dispose();
+                        beakerLiquid.geometry = new THREE.CylinderGeometry(0.64, 0.55, simulationState.mixedLiquidHeight, 32);
+                        
+                        beakerLiquid.position.set(0, -2.8 + simulationState.mixedLiquidHeight * 0.5, 0);
+                        
+                        // Aplicar transição de cor suave
+                        applyColorTransition();
+                        beakerLiquid.visible = true;
+                    }
+                }
+                // Finalizar drenagem (apenas para líquido leve)
+                else if (simulationState.drainingLight) {
+                    simulationState.isDraining = false;
+                    simulationState.tapRotation = 0;
+                    handle.rotation.z = Math.PI / 2; // Fechar torneira automaticamente
+                    document.getElementById('state').textContent = 'Líquido leve drenado';
+                    simulationState.drainingLight = false;
+                    
+                    // Remover efeito de fluxo
+                    if (simulationState.tubeFlow) {
+                        funnelGroup.remove(simulationState.tubeFlow);
+                        simulationState.tubeFlow.geometry.dispose();
+                        simulationState.tubeFlow.material.dispose();
+                        simulationState.tubeFlow = null;
+                    }
+                }
+                
+                // Atualizar porcentagem de líquido restante
+                const totalLiquid = simulationState.heavyLiquidHeight + simulationState.lightLiquidHeight;
+                const percentage = Math.round((totalLiquid / 1.8) * 100);
+                document.getElementById('liquid-remaining').textContent = `${percentage}%`;
+            }
+        }
+
+        // Loop de animação
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Atualizar simulação
+            updateSimulation();
+            updateBubbles();
+            applyColorTransition();
+
+            // Movimentação da câmera
+            const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), mouseX);
+            const right = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), mouseX);
+
+            if (controls.forward) camera.position.addScaledVector(forward, speed);
+            if (controls.backward) camera.position.addScaledVector(forward, -speed);
+            if (controls.left) camera.position.addScaledVector(right, -speed);
+            if (controls.right) camera.position.addScaledVector(right, speed);
+            if (controls.up) camera.position.y += speed;
+            if (controls.down) camera.position.y -= speed;
+
+            // Rotação da câmera
+            const cameraRotation = new THREE.Euler(mouseY, mouseX, 0, 'YXZ');
+            const dir = new THREE.Vector3(0, 0, -1).applyEuler(cameraRotation);
+            const target = new THREE.Vector3().addVectors(camera.position, dir);
+            camera.lookAt(target);
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        // Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
